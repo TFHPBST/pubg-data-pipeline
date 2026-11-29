@@ -1,6 +1,6 @@
 import pytest
 
-from collect import SkippedMatch, check_supported
+from collect import SkippedMatch, check_supported, check_win_place, remove_processed
 
 
 def match(game_mode, match_type="official"):
@@ -26,9 +26,6 @@ def test_unsupported_match_type_is_skipped(match_type):
     # 27일차 훈련장, 28일차 클래식 모드: 모드는 squad라도 공식 매치가 아니면 제외
     with pytest.raises(SkippedMatch):
         check_supported(match("squad", match_type))
-
-
-from collect import check_win_place, remove_processed
 
 
 def test_zero_win_place_skips_match():
