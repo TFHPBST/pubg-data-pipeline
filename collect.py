@@ -289,6 +289,7 @@ def process_match(match_id):
     check_supported(data)
     game_mode = data["data"]["attributes"]["gameMode"]
     rows = parse_participants(data)
+    check_win_place(rows)
     # 텔레메트리 주소 찾기
     telemetry_url = find_telemetry_url(data)
     # 텔레메트리 받기
@@ -330,6 +331,7 @@ def run_batch(match_ids):
             succeeded.append(summary)
             print(f"성공: {match_id}")
         except SkippedMatch as err:
+            remove_processed(match_id)
             skipped.append({"match_id": match_id, "reason": str(err)})
             print(f"건너뜀: {match_id} ({err})")
         except Exception as err:
@@ -400,3 +402,19 @@ if __name__ == "__main__":
         k_lines = count_lines(f"processed/kills_{mid}.jsonl")
         ok = (p_lines == s["participants"]) and (k_lines == s["kills"])
         print(f"{mid[:8]} 참가자 {p_lines}줄 / 킬 {k_lines}줄 / 일치: {ok}")
+
+
+def check_win_place(rows):
+    bad = sum(1 for r in rows if r["win_place"] < 1)
+    if bad:
+        raise SkippedMatch(f"순위가 1 미만인 참가자 {bad}명")
+
+
+def remove_processed(match_id):
+    for name in [
+        f"participants_{match_id}.jsonl",
+        f"kills_{match_id}.jsonl",
+        f"excluded_kills_{match_id}.json",
+        f"match_{match_id}.json",
+    ]:
+        Path("processed", name).unlink(missing_ok=True)

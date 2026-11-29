@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 import pipeline
-from pipeline import decide_status, parse_args, queue_step
+from pipeline import decide_status, main, parse_args, queue_step
 
 OK_CHECKS = {t: {"file": 1, "db": 1, "ok": True} for t in ["matches", "participants", "kills"]}
 BAD_CHECKS = dict(OK_CHECKS, kills={"file": 1, "db": 2, "ok": False})
@@ -133,3 +133,16 @@ def test_both_quality_problems_set_status():
 
 def test_queue_match_limit_defaults_to_three():
     assert parse_args(["someone"]).queue_match_limit == 3
+
+
+def test_error_log_keeps_first_line_only(monkeypatch):
+    saved = []
+    monkeypatch.setattr("pipeline.append_run_log", lambda record: saved.append(record))
+
+    def boom(args, record):
+        raise RuntimeError("첫 줄\nDETAIL: Failing row contains (비밀)")
+
+    monkeypatch.setattr("pipeline.collect_step", boom)
+    with pytest.raises(RuntimeError):
+        main(["someone"])
+    assert saved[0]["error"] == "RuntimeError: 첫 줄"

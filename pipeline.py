@@ -190,7 +190,8 @@ def main(argv=None):
         record["status"] = decide_status(failed, checks, quality)
     except Exception as err:
         record["status"] = "error"
-        record["error"] = f"{type(err).__name__}: {err}"
+        first_line = str(err).splitlines()[0] if str(err) else ""
+        record["error"] = f"{type(err).__name__}: {first_line}"
         raise
     finally:
         record["duration_s"] = round(time.monotonic() - started, 1)
