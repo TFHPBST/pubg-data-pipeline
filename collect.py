@@ -13,6 +13,7 @@ PLAYER_PREFIXES = ("account.", "ai.")
 SUPPORTED_MODES = {"solo", "solo-fpp", "duo", "duo-fpp", "squad", "squad-fpp"}
 SUPPORTED_MATCH_TYPES = {"official"}
 ENVIRONMENT_DAMAGE = ["Damage_BlueZone", "Damage_Lava"]
+GUN_BODY_PARTS = {"HeadShot", "TorsoShot", "ArmShot", "PelvisShot", "LegShot", "NonSpecific"}
 
 
 def get_headers():
@@ -296,10 +297,13 @@ def process_match(match_id):
     telemetry_data = load_or_fetch(path=f"raw/telemetry_{match_id}.json.gz", url=telemetry_url)
     # 킬 추출
     success, excluded = parse_kills(telemetry_data=telemetry_data, match_id=match_id)
+    participant_ids = {r["account_id"] for r in rows}
+    gun_rows, gun_excluded = parse_gun_hits(telemetry_data, match_id, participant_ids)
     # 저장
     save_jsonl(path=f"processed/participants_{match_id}.jsonl", rows=rows)
     save_jsonl(path=f"processed/kills_{match_id}.jsonl", rows=success)
     save_json(path=f"processed/excluded_kills_{match_id}.json", data=excluded)
+    save_jsonl(path=f"processed/gun_hits_{match_id}.jsonl", rows=gun_rows)
     # 요약 딕셔너리
     map_name = data["data"]["attributes"]["mapName"]
     created_at = data["data"]["attributes"]["createdAt"]
@@ -311,6 +315,8 @@ def process_match(match_id):
         "participants": len(rows),
         "kills": len(success),
         "excluded": len(excluded),
+        "gun_hits": len(gun_rows),
+        "gun_excluded": gun_excluded,
     }
     save_json(f"processed/match_{match_id}.json", summary)
     return summary
@@ -387,6 +393,50 @@ def run_collect_candidates(account_ids, limit):
     return run_batch(match_ids)
 
 
+def parse_gun_hits(telemetry_data, match_id, participant_ids):
+    rows = []
+    excluded = {}
+    gun_total = 0
+    for i, t in enumerate(telemetry_data):
+        if t["_T"] != "LogPlayerTakeDamage" or t["damageTypeCategory"] != "Damage_Gun":
+            continue
+        gun_total += 1
+        part = t["damageReason"]
+        if part not in GUN_BODY_PARTS:
+            raise SkippedMatch(f"처음 보는 명중 부위: {part}")
+        attacker = account_of(t["attacker"])
+        victim = account_of(t["victim"])
+        if attacker is None:
+            reason = "공격자 없음"
+        elif attacker not in participant_ids or victim not in participant_ids:
+            reason = "참가자 목록에 없음"
+        else:
+            reason = None
+        if reason:
+            excluded[reason] = excluded.get(reason, 0) + 1
+            continue
+        rows.append(
+            {
+                "match_id": match_id,
+                "event_index": i,  # (C)
+                "time": t["_D"],
+                "attack_id": t["attackId"],
+                "attacker": attacker,
+                "victim": victim,
+                "weapon": t["damageCauserName"],
+                "body_part": part,
+                "damage": t["damage"],
+                "victim_dbno": t["victim"]["isDBNO"],
+                "through_wall": t["isThroughPenetrableWall"],
+            }
+        )
+    if len(rows) + sum(excluded.values()) != gun_total:
+        raise RuntimeError(
+            f"처리되지 않은 총기 피해: {match_id} ({gun_total}건 중 {len(rows)} + {sum(excluded.values())})"
+        )
+    return rows, excluded
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("사용법: python collect.py <player_name>")
@@ -416,5 +466,6 @@ def remove_processed(match_id):
         f"kills_{match_id}.jsonl",
         f"excluded_kills_{match_id}.json",
         f"match_{match_id}.json",
+        f"gun_hits_{match_id}.jsonl",
     ]:
         Path("processed", name).unlink(missing_ok=True)

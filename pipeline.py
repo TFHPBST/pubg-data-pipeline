@@ -43,7 +43,7 @@ def append_run_log(record, path="logs/pipeline_runs.jsonl"):
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-TABLES = ["matches", "participants", "kills"]
+TABLES = ["matches", "participants", "kills", "gun_hits"]
 
 
 def count_file_rows():
@@ -52,6 +52,7 @@ def count_file_rows():
         "matches": len(list(processed.glob("match_*.json"))),
         "participants": sum(count_lines(p) for p in processed.glob("participants_*.jsonl")),
         "kills": sum(count_lines(p) for p in processed.glob("kills_*.jsonl")),
+        "gun_hits": sum(count_lines(p) for p in processed.glob("gun_hits_*.jsonl")),
     }
 
 

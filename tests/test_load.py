@@ -25,7 +25,7 @@ def db():
             raise RuntimeError(f"테스트 DB가 아닙니다: {conn.info.dbname}")
 
         with conn.cursor() as cur:
-            cur.execute("DROP TABLE IF EXISTS kills, participants, matches, player_queue CASCADE")
+            cur.execute("DROP TABLE IF EXISTS gun_hits, kills, participants, matches, player_queue CASCADE")
             cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.commit()
         yield conn

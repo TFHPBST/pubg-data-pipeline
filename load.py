@@ -120,6 +120,48 @@ def load_kills(cur):
     return len(rows)
 
 
+def load_gun_hits(cur):
+    rows = []
+    for path in Path("processed").glob("gun_hits_*.jsonl"):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                g = json.loads(line)
+                rows.append(
+                    (
+                        g["match_id"],
+                        g["event_index"],
+                        g["time"],
+                        g["attack_id"],
+                        g["attacker"],
+                        g["victim"],
+                        g["weapon"],
+                        g["body_part"],
+                        g["damage"],
+                        g["victim_dbno"],
+                        g["through_wall"],
+                    )
+                )
+    cur.executemany(
+        """
+        INSERT INTO gun_hits (match_id, event_index, event_time, attack_id, attacker, victim,
+                              weapon, body_part, damage, victim_dbno, through_wall)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (match_id, event_index) DO UPDATE SET
+            event_time = EXCLUDED.event_time,
+            attack_id = EXCLUDED.attack_id,
+            attacker = EXCLUDED.attacker,
+            victim = EXCLUDED.victim,
+            weapon = EXCLUDED.weapon,
+            body_part = EXCLUDED.body_part,
+            damage = EXCLUDED.damage,
+            victim_dbno = EXCLUDED.victim_dbno,
+            through_wall = EXCLUDED.through_wall
+        """,
+        rows,
+    )
+    return len(rows)
+
+
 def run_load():
     with psycopg.connect(get_conninfo()) as conn:
         with conn.cursor() as cur:
@@ -127,7 +169,8 @@ def run_load():
             n_matches = load_matches(cur)
             n_participants = load_participants(cur)
             n_kills = load_kills(cur)
-    rows = {"matches": n_matches, "participants": n_participants, "kills": n_kills}
+            n_gun_hits = load_gun_hits(cur)
+    rows = {"matches": n_matches, "participants": n_participants, "kills": n_kills, "gun_hits": n_gun_hits}
     return rows
 
 
