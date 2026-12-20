@@ -5,7 +5,7 @@ import psycopg
 import pytest
 
 from collect import RetryExhausted, save_json, save_jsonl
-from load import apply_sql_files, load_kills, load_matches, load_participants
+from load import SQL_FILES, apply_sql_files, load_kills, load_matches, load_participants
 from pipeline import quality_metrics
 from player_queue import mark_done, mark_failed, next_batch, seed_queue
 from queue_collect import collect_from_queue
@@ -377,11 +377,11 @@ def test_apply_sql_files_creates_view(cur):
 
 def test_apply_sql_files_twice_is_safe(cur):
     apply_sql_files(cur)
-    assert apply_sql_files(cur) == 2  # (B)
+    assert apply_sql_files(cur) == len(SQL_FILES)
 
 
 def test_apply_sql_files_on_empty_db(cur):
-    cur.execute("DROP TABLE IF EXISTS kills, participants, matches, player_queue CASCADE")
+    cur.execute("DROP TABLE IF EXISTS gun_hits, kills, participants, matches, player_queue, game_patches CASCADE")
     apply_sql_files(cur)
     assert view_exists(cur, "player_stats") is True
 
