@@ -6,7 +6,11 @@ import psycopg
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).parent
-SQL_FILES = [BASE_DIR / "schema.sql", BASE_DIR / "analysis" / "player_stats.sql"]
+SQL_FILES = [
+    BASE_DIR / "schema.sql",
+    BASE_DIR / "analysis" / "player_stats.sql",
+    BASE_DIR / "analysis" / "weapon_meta.sql",
+]
 
 
 def apply_sql_files(cur, paths=SQL_FILES):
