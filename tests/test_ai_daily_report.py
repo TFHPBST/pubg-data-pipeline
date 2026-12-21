@@ -15,14 +15,16 @@ FACTS = {
     "report_date": "2026-12-21",
     "baseline": {"matches": 120, "kills": 1000, "headshot_rate_by_hits_pct": 12.3},
     "current": {"matches": 30, "kills": 400, "headshot_rate_by_hits_pct": 11.8},
-    "weapon_changes": [{"weapon": "WeapM249_C", "share_before_pct": 10.13, "share_after_pct": 6.3,
-                        "diff_pctp": -3.83, "z": -10.1}],
+    "weapon_changes": [
+        {"weapon": "WeapM249_C", "share_before_pct": 10.13, "share_after_pct": 6.3, "diff_pctp": -3.83, "z": -10.1}
+    ],
     "patches_in_current": [{"version": "44.1", "pc_live_date": "2026-11-04", "note": "LMG 조정"}],
     "patches_in_baseline": [],
 }
 
 
 # --- 변화 탐지 ---------------------------------------------------------------
+
 
 def test_detects_big_share_change():
     base = {"WeapM249_C": 100, "WeapAUG_C": 900}
@@ -43,10 +45,10 @@ def test_ignores_small_or_rare_changes():
 
 # --- AI 숫자 검증 ------------------------------------------------------------
 
+
 def test_number_guard_passes_when_numbers_come_from_input():
     text = (
-        "M249 킬 비중이 10.13%에서 6.3%로 줄었으며 44.1 패치와 관련 가능성이 있습니다. "
-        "최근 30경기로 표본이 작습니다."
+        "M249 킬 비중이 10.13%에서 6.3%로 줄었으며 44.1 패치와 관련 가능성이 있습니다. 최근 30경기로 표본이 작습니다."
     )
     assert r.check_ai_numbers(text, FACTS) == []
 
@@ -105,8 +107,8 @@ def test_ai_summary_rejected_when_numbers_made_up_twice(monkeypatch):
     summary, status, rejected = r.ai_summary(FACTS)
     assert summary is None
     assert "50" in status
-    assert rejected.startswith("LMG")          # 사람이 볼 수 있게 남김
-    assert len(prompts) == 2                   # 한 번 더 쓰게 했는지
+    assert rejected.startswith("LMG")  # 사람이 볼 수 있게 남김
+    assert len(prompts) == 2  # 한 번 더 쓰게 했는지
     assert "입력에 없는 숫자(50)" in prompts[1]
 
 
@@ -159,6 +161,7 @@ def test_prompt_has_no_account_ids():
 
 # --- DB에서 실제로 숫자를 뽑는지 ----------------------------------------------
 
+
 @pytest.fixture
 def cur():
     conninfo = os.environ.get("TEST_DATABASE_URL")
@@ -186,8 +189,12 @@ def insert_sample(c):
                    VALUES (%s, %s, 'someone', 0, 0, 0, 0, 100, 1)""",
                 (mid, acc),
             )
-    rows = ([("m_old", "WeapM249_C")] * 40 + [("m_old", "WeapAUG_C")] * 40
-            + [("m_new", "WeapAUG_C")] * 80 + [("m_new", "WeapM249_C")] * 2)
+    rows = (
+        [("m_old", "WeapM249_C")] * 40
+        + [("m_old", "WeapAUG_C")] * 40
+        + [("m_new", "WeapAUG_C")] * 80
+        + [("m_new", "WeapM249_C")] * 2
+    )
     for i, (mid, weapon) in enumerate(rows):
         victim = "account.b" if i % 2 == 0 else "account.a"
         killer = "account.a" if victim == "account.b" else "account.b"

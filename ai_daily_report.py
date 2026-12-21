@@ -19,11 +19,11 @@ from load import get_conninfo
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-3.5-flash"  # AI Studio에서 쓸 수 있는 모델 이름으로 GEMINI_MODEL 환경 변수로 바꿀 수 있음
 
-CURRENT_DAYS = 7      # 비교 대상: 최근 7일
-BASELINE_DAYS = 28    # 기준: 그 앞 28일
-Z_LIMIT = 3.0         # 이 이상 벗어나야 "크게 바뀜"
-MIN_DIFF_PCTP = 0.5   # 비중 차이가 0.5%p 미만이면 무시
-MIN_KILLS = 30        # 두 기간 합쳐 킬이 이보다 적은 무기는 무시
+CURRENT_DAYS = 7  # 비교 대상: 최근 7일
+BASELINE_DAYS = 28  # 기준: 그 앞 28일
+Z_LIMIT = 3.0  # 이 이상 벗어나야 "크게 바뀜"
+MIN_DIFF_PCTP = 0.5  # 비중 차이가 0.5%p 미만이면 무시
+MIN_KILLS = 30  # 두 기간 합쳐 킬이 이보다 적은 무기는 무시
 
 # 수집 방식이 바뀐 날: 숫자가 게임 때문이 아니라 수집 때문에 달라질 수 있는 시점
 COLLECTION_NOTES = [
@@ -88,23 +88,25 @@ def detect_weapon_changes(base, current):
         before, after = 100 * x1 / n1, 100 * x2 / n2
         z = two_prop_z(x1, n1, x2, n2)
         if abs(z) >= Z_LIMIT and abs(after - before) >= MIN_DIFF_PCTP:
-            changes.append({
-                "weapon": weapon,
-                "name": display_name(weapon),
-                "share_before_pct": round(before, 2),
-                "share_after_pct": round(after, 2),
-                "diff_pctp": round(after - before, 2),
-                "z": round(z, 1),
-            })
+            changes.append(
+                {
+                    "weapon": weapon,
+                    "name": display_name(weapon),
+                    "share_before_pct": round(before, 2),
+                    "share_after_pct": round(after, 2),
+                    "diff_pctp": round(after - before, 2),
+                    "z": round(z, 1),
+                }
+            )
     return sorted(changes, key=lambda c: -abs(c["z"]))
 
 
 def patches_in(cur, start, end):
     cur.execute(
-        "SELECT " \
-        "   version, pc_live_date, note " \
-        "FROM game_patches " \
-        "WHERE pc_live_date >= %s AND pc_live_date < %s " \
+        "SELECT "
+        "   version, pc_live_date, note "
+        "FROM game_patches "
+        "WHERE pc_live_date >= %s AND pc_live_date < %s "
         "ORDER BY 2",
         (start, end),
     )
@@ -123,20 +125,29 @@ def build_facts(cur, end):
 
     return {
         "report_date": end.isoformat(),
-        "baseline": {"from": b0.isoformat(), "to": (b1 - timedelta(days=1)).isoformat(),
-                     "days": BASELINE_DAYS, "matches": base["matches"], "matches_per_day": per_day(base, BASELINE_DAYS),
-                     "kills": sum(base["weapons"].values()),
-                     "headshot_rate_by_hits_pct": hs(base)},
-        "current": {"from": c0.isoformat(), "to": (c1 - timedelta(days=1)).isoformat(),
-                    "days": CURRENT_DAYS,
-                    "matches": current["matches"],
-                    "matches_per_day": per_day(current, CURRENT_DAYS),
-                    "kills": sum(current["weapons"].values()),
-                    "headshot_rate_by_hits_pct": hs(current)},
+        "baseline": {
+            "from": b0.isoformat(),
+            "to": (b1 - timedelta(days=1)).isoformat(),
+            "days": BASELINE_DAYS,
+            "matches": base["matches"],
+            "matches_per_day": per_day(base, BASELINE_DAYS),
+            "kills": sum(base["weapons"].values()),
+            "headshot_rate_by_hits_pct": hs(base),
+        },
+        "current": {
+            "from": c0.isoformat(),
+            "to": (c1 - timedelta(days=1)).isoformat(),
+            "days": CURRENT_DAYS,
+            "matches": current["matches"],
+            "matches_per_day": per_day(current, CURRENT_DAYS),
+            "kills": sum(current["weapons"].values()),
+            "headshot_rate_by_hits_pct": hs(current),
+        },
         "weapon_changes": detect_weapon_changes(base["weapons"], current["weapons"]),
         "patches_in_current": patches_in(cur, c0, c1),
-        "collection_changes": [{"date": d, "note": n} for d, n in COLLECTION_NOTES
-                               if b0.isoformat() <= d < c1.isoformat()],
+        "collection_changes": [
+            {"date": d, "note": n} for d, n in COLLECTION_NOTES if b0.isoformat() <= d < c1.isoformat()
+        ],
         "patches_in_baseline": patches_in(cur, b0, b1),
     }
 
@@ -167,8 +178,7 @@ def build_prompt(facts):
         "무기는 name 값으로 부르고, 비중 차이는 '%p'로 쓴다. z 값은 언급하지 않는다. "
         "경기 수는 우리가 수집한 양이므로 유저 참여도나 인기 변화로 해석하지 않는다. "
         "collection_changes에 항목이 있으면 수집 방식 변화도 원인 후보로 함께 언급한다. "
-        "영어 단어를 섞지 않는다.\n\n"
-        + json.dumps(facts, ensure_ascii=False)
+        "영어 단어를 섞지 않는다.\n\n" + json.dumps(facts, ensure_ascii=False)
     )
 
 
@@ -250,10 +260,7 @@ def ai_summary(facts):
             summary = ask_gemini_with_retry(retry_prompt, api_key, model)
             unknown = check_ai_numbers(summary, facts)
             if not unknown:
-                status = (
-                    f"AI 요약 사용 ({model}), "
-                    f"1차 숫자({', '.join(first_unknown)}) 제외 후 재작성, 숫자 검증 통과"
-                )
+                status = f"AI 요약 사용 ({model}), 1차 숫자({', '.join(first_unknown)}) 제외 후 재작성, 숫자 검증 통과"
                 return summary, status, None
     except requests.HTTPError as err:
         # 400 같은 응답이면 상태 코드를 남겨 원인을 찾을 수 있게 함 (키는 남기지 않음)
@@ -291,8 +298,10 @@ def render(facts, rules, ai_text, ai_status, rejected=None):
     out += [f"- {line}" for line in rules]
     if facts["weapon_changes"]:
         out += ["", "| 무기 | 기준 비중(%) | 최근 비중(%) | 차이(%p) | z |", "|---|---|---|---|---|"]
-        out += [f"| {x['name']} | {x['share_before_pct']} | {x['share_after_pct']} | {x['diff_pctp']} | {x['z']} |"
-                for x in facts["weapon_changes"]]
+        out += [
+            f"| {x['name']} | {x['share_before_pct']} | {x['share_after_pct']} | {x['diff_pctp']} | {x['z']} |"
+            for x in facts["weapon_changes"]
+        ]
     out += ["", "## AI 요약", ai_text if ai_text else "(없음)", "", f"_{ai_status}_", ""]
     if rejected:
         out += ["## 검증에서 제외된 AI 요약 (사람 확인용, 결론에 쓰지 않음)", "", f"> {rejected}", ""]
