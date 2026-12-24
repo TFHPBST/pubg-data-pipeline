@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS kills (
     FOREIGN KEY (match_id, victim) REFERENCES participants (match_id, account_id)
 );
 
--- 수집할 플레이어 대기열 (46일차)
+-- 수집할 플레이어 대기열
 CREATE TABLE IF NOT EXISTS player_queue (
     account_id         TEXT PRIMARY KEY CHECK (account_id LIKE 'account.%'),
     status             TEXT NOT NULL DEFAULT 'pending'
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS player_queue (
 );
 
 
--- 총기 명중 (55일차)
+-- 총기 명중
 CREATE TABLE IF NOT EXISTS gun_hits (
     match_id      TEXT    NOT NULL REFERENCES matches(match_id),
     event_index   INTEGER NOT NULL CHECK (event_index >= 0),
@@ -74,4 +74,18 @@ CREATE TABLE IF NOT EXISTS gun_hits (
     PRIMARY KEY (match_id, event_index),
     FOREIGN KEY (match_id, attacker) REFERENCES participants(match_id, account_id),
     FOREIGN KEY (match_id, victim)   REFERENCES participants(match_id, account_id)
+);
+
+-- 패치 목록 (PC 적용일 기준, 시드 데이터는 analysis/patch_seeds.sql)
+CREATE TABLE IF NOT EXISTS game_patches (
+    version      TEXT PRIMARY KEY,
+    pc_live_date DATE NOT NULL,
+    note         TEXT
+);
+
+-- 증분 적재 메타데이터: 경기별 processed 파일 콘텐츠 해시
+CREATE TABLE IF NOT EXISTS loaded_matches (
+    match_id     TEXT PRIMARY KEY REFERENCES matches (match_id),
+    content_hash TEXT NOT NULL,
+    loaded_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );

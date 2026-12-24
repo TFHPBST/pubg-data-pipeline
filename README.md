@@ -2,19 +2,21 @@
 
 PUBG 공개 API에서 경기 요약과 이벤트 로그(텔레메트리)를 수집해 PostgreSQL에 적재하고, 파일과 DB의 행 수와 품질 지표를 검증한 뒤 통계적으로 튀는 플레이어를 **검토 후보**로 뽑는 파이프라인입니다. 매일 21시에 자동으로 실행되며 코드 검사와 테스트는 GitHub Actions에서 돌아갑니다.
 
-| 항목 | 값 (2026-11-30 기준) |
+| 항목 | 값 (2026-12-23 기준) |
 |---|---|
-| 경기 | 656 |
-| 참가 기록 | 62,609 |
-| 사망 기록 | 62,118 |
-| 총기 명중 (이벤트 로그) | 593,109 |
-| 원본 이벤트 로그 | 약 0.6 GB (gzip, 압축 전 약 11.8 GB) |
-| 매일 실행 시간 | 약 10분 (수집 포함, 2026-12-01) |
-| 테스트 | 106개 (DB 테스트 포함) |
+| 경기 | 3,735 |
+| 참가 기록 | 358,492 |
+| 사망 기록 | 355,041 |
+| 총기 명중 (이벤트 로그) | 3,552,839 |
+| 원본 이벤트 로그 | 약 8.21 GB (gzip, 3,738개) |
+| processed 파일 | 약 1.51 GB |
+| 매일 실행 시간 | 약 10분 (584.3초, 증분 적재 적용 전 기준) |
+| 테스트 | 136개 (DB 통합 테스트 포함) |
 
 - 분석 보고서 v2: [docs/analysis_report_v2.md](docs/analysis_report_v2.md) (v1: [docs/analysis_report.md](docs/analysis_report.md))
 - 총기 명중 데이터 조사: [docs/gun_hits.md](docs/gun_hits.md)
 - 데이터 규모와 실행 계획 기록: [docs/metrics.md](docs/metrics.md)
+- 일일 무기 메타 리포트 예시: [docs/sample_daily_report.md](docs/sample_daily_report.md)
 
 통계적으로 튀는 값은 부정행위의 증거가 아니라 **사람이 검토할 후보**로만 다룹니다. 실제 플레이어는 가명(`p_` + 계정 ID 해시 8자리)으로만 표시합니다.
 
@@ -32,14 +34,16 @@ flowchart LR
     queue --> collect
     collect --> raw[("raw/<br/>원본 (이벤트 로그는 gzip)")]
     collect --> processed[("processed/<br/>JSONL")]
-    pipe -->|3| load["load.py<br/>스키마와 뷰 적용 후 적재"]
+    pipe -->|3| load["load.py<br/>스키마·뷰 적용, 증분 COPY 적재"]
     processed --> load
-    load --> pg[("PostgreSQL<br/>matches, participants, kills,<br/>gun_hits, player_queue")]
+    load --> pg[("PostgreSQL<br/>matches, participants, kills,<br/>gun_hits, player_queue,<br/>game_patches, loaded_matches")]
     pipe -->|4| seed["대기열 보충"]
     pipe -->|5| verify["검증<br/>파일 행 수 = DB 행 수<br/>품질 지표"]
     pipe -->|6| logs[("logs/<br/>실행 기록")]
     logs --> status["status.py"]
-    pg --> analysis["analysis/<br/>지표 뷰, 검토 후보"]
+    pg --> analysis["analysis/<br/>지표 뷰, 무기 메타, 검토 후보"]
+    pg --> daily["ai_daily_report.py<br/>변화 탐지 + 숫자 검증 AI 요약"]
+    daily --> reports[("reports/<br/>일일 리포트")]
 ```
 
 ```mermaid
@@ -53,7 +57,7 @@ flowchart LR
 
 1. 시작 플레이어(`PUBG_PLAYER_NAME`)의 최근 경기를 수집합니다.
 2. 수집 대기열에서 플레이어를 10명씩 꺼내 최근 경기를 수집합니다. players 호출 수는 `--queue-budget`으로, 한 명당 경기 수는 `--queue-match-limit`으로 정합니다. 실패한 플레이어는 하루에 한 번만 다시 시도하고 3번 실패하면 제외합니다.
-3. `schema.sql`과 분석용 뷰를 적용한 뒤 processed의 모든 파일을 UPSERT로 적재합니다. 여러 번 실행해도 결과가 같습니다.
+3. `schema.sql`, `analysis/patch_seeds.sql`, 분석용 뷰를 적용한 뒤, `loaded_matches`의 콘텐츠 해시(SHA-256)로 신규·변경된 경기만 선별해 임시 스테이징 테이블 `COPY` → `INSERT ... ON CONFLICT DO UPDATE`로 적재합니다. 여러 번 실행해도 결과가 같습니다.
 4. 새로 적재된 참가자를 대기열에 넣습니다.
 5. 테이블마다 파일과 DB의 행 수를 비교하고 품질 지표를 계산합니다.
 6. 상태(`ok`, `partial`, `verify_failed`, `quality_failed`, `error`), 처리 수, 건너뛴 사유, 품질 지표, 소요 시간을 `logs/pipeline_runs.jsonl`에 남기고 종료 코드로 알립니다.
@@ -74,12 +78,13 @@ flowchart LR
 - `collect.py`: API 수집, 원본 캐시, 파싱, processed 저장
 - `queue_collect.py`, `player_queue.py`: 수집 대기열과 하루 예산
 - `rate_limit.py`: players 호출 제한 (1분 10회)
-- `load.py`: 스키마와 뷰 적용, 적재
-- `schema.sql`: 테이블 정의
-- `analysis/`: 지표 뷰와 분석 쿼리
+- `load.py`: 스키마·시드·뷰 적용, 증분 `COPY` 스테이징 적재
+- `schema.sql`: 테이블 정의 (`matches`, `participants`, `kills`, `player_queue`, `gun_hits`, `game_patches`, `loaded_matches`)
+- `analysis/`: 시드(`patch_seeds.sql`), 지표 뷰(`player_stats.sql`, `weapon_meta.sql`), 분석 쿼리
+- `ai_daily_report.py`: 무기 비중 변화 자동 탐지와 숫자 검증을 거친 일일 리포트 생성
 - `migrate_telemetry.py`: 기존 이벤트 로그를 gzip으로 옮기는 일회성 스크립트
 - `status.py`: 실행 기록 요약
-- `utils.py`: 데이터 검증 함수 모음
+- `utils.py`: 초기 학습용 데이터 검증 함수 모음
 - `tests/`: pytest 테스트
 
 ## 실행 방법
@@ -112,6 +117,7 @@ python pipeline.py <player_name> --limit 20 --queue-budget 1 --queue-match-limit
 | `--queue-budget` | 대기열 수집의 players 호출 수 (기본 0 = 안 함) |
 | `--queue-match-limit` | 대기열에서 수집한 한 명당 경기 수 (기본 3) |
 | `--reprocess` | 새로 수집하지 않고 raw의 원본만 다시 처리 |
+| `--full-load` | 증분 적재를 건너뛰고 processed 전체를 다시 적재 |
 | `--candidates FILE` | 후보 파일의 계정들의 최근 경기 수집 |
 
 테이블과 뷰는 실행할 때마다 자동으로 적용되므로 따로 만들 필요가 없습니다.
@@ -151,7 +157,7 @@ DB는 `localhost:5433`으로 접속합니다. 데이터는 Docker 볼륨에 저�
 
 ## 알려진 한계
 
-- **매일 전체 재적재**: 실행마다 processed의 모든 파일을 다시 적재합니다. 데이터가 쌓일수록 실행 시간이 늘어납니다 (2026-11-29 실행 447초 → 2026-12-01 실행 622초). 규모가 커지면 새 파일만 적재하는 증분 적재로 바꿔야 합니다.
+- **증분 적재 개선 (실측 갱신 예정)**: 이전에는 매 실행마다 `processed/` 전체(355만+ `gun_hits`)를 메모리에 올려 `executemany`로 적재해 약 10분이 걸렸습니다(2026-12-23 기준 584.3초). 현재는 `loaded_matches` 해시 기반 증분 적재와 스트리밍 `COPY` 스테이징 적재로 전환했으며, 실DB 실행 시간은 다음 일일 실행 후 [docs/metrics.md](docs/metrics.md)에 기록합니다.
 - **실행되지 않은 날을 알리지 못함**: 실행 기록은 실행된 날만 남습니다. PC가 꺼져 있어 실행되지 않은 날은 기록이 없고, 숫자를 맞춰 보다가 발견했습니다.
 - **단일 PC 의존**: Windows 작업 스케줄러와 로컬 Docker에서만 돕니다.
 - **표본의 치우침**: 시작 플레이어와 대기열이 고른 플레이어의 경기를 모읍니다. 2026-11-23 전후로 수집 방식이 바뀌어 경기의 성격이 다릅니다 (이후 AI가 포함된 경기가 들어옴).

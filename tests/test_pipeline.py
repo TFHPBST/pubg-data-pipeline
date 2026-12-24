@@ -34,10 +34,10 @@ def use_fake_steps(monkeypatch, tmp_path, failed=(), checks=OK_CHECKS, load_erro
     monkeypatch.setattr(pipeline, "run_collect", lambda name, limit: result)
     monkeypatch.setattr(pipeline, "run_reprocess", lambda: result)
 
-    def fake_load():
+    def fake_load(full=False):
         if load_error is not None:
             raise load_error
-        return {"matches": 1, "participants": 1, "kills": 1}
+        return {"matches": 1, "participants": 1, "kills": 1, "gun_hits": 0, "skipped_matches": 0}
 
     monkeypatch.setattr(pipeline, "run_load", fake_load)
     monkeypatch.setattr("pipeline.seed_step", lambda: 0)
@@ -146,3 +146,8 @@ def test_error_log_keeps_first_line_only(monkeypatch):
     with pytest.raises(RuntimeError):
         main(["someone"])
     assert saved[0]["error"] == "RuntimeError: 첫 줄"
+
+
+def test_full_load_flag_defaults_false():
+    assert parse_args(["someone"]).full_load is False
+    assert parse_args(["someone", "--full-load"]).full_load is True

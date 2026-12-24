@@ -80,14 +80,14 @@ def save_json_atomic(path, data, compress=False):
     try:
         with opener(tmp, "wt", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)  # (A) 무엇을 무엇으로?
+        os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 
 
 def read_json(path):
-    opener = gzip.open if str(path).endswith(".gz") else open  # (B)
+    opener = gzip.open if str(path).endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8") as f:
         return json.load(f)
 
@@ -124,7 +124,6 @@ def fetch_with_retry(url, headers=None, params=None, max_retries=3):
     raise RetryExhausted(f"최대 재시도 횟수 초과 ({max_retries + 1}회 시도): {url}")
 
 
-# C1
 def load_or_fetch(path, url, needs_auth=False):
     if Path(path).exists():
         data = read_json(path)
@@ -132,19 +131,9 @@ def load_or_fetch(path, url, needs_auth=False):
         return data
     headers = get_headers() if needs_auth else None
     data = fetch_with_retry(url=url, headers=headers)
-    save_json_atomic(path, data, compress=str(path).endswith(".gz"))  # (E)
+    save_json_atomic(path, data, compress=str(path).endswith(".gz"))
     print(f"다운로드: {path}")
     return data
-
-
-# C2
-match_id1 = "7a65b168-4a2f-4666-a21f-8be504562e1a"  # 첫 번째 매치
-path1 = f"raw/match_{match_id1}.json"
-url1 = f"{BASE_URL}/matches/{match_id1}"
-
-match_id2 = "e222fcaa-e557-45ad-87cc-82786c298ff2"  # 두 번째 매치
-path2 = f"raw/match_{match_id2}.json"
-url2 = f"{BASE_URL}/matches/{match_id2}"
 
 
 def parse_participants(match_data):
@@ -154,7 +143,7 @@ def parse_participants(match_data):
         if i["type"] == "participant":
             s = i["attributes"]["stats"]
             account_id = s["playerId"]
-            # AI 참가자의 생존 시간은 실제 경기 시간보다 길게 기록되는 경우가 있어 쓰지 않음 (23일차 조사)
+            # AI 참가자의 생존 시간은 실제 경기 시간보다 길게 기록되는 경우가 있어 쓰지 않음
             time_survived = None if account_id.startswith("ai.") else s["timeSurvived"]
             rows.append(
                 {
@@ -172,7 +161,6 @@ def parse_participants(match_data):
     return rows
 
 
-# C3
 def find_telemetry_url(match_data):
     telemetry_url = None
     for i in match_data["included"]:
@@ -189,7 +177,6 @@ def account_of(character):
     return character["accountId"] if character else None
 
 
-# C4
 def parse_kills(telemetry_data, match_id):
     success = []
     excluded = []
@@ -275,7 +262,6 @@ def parse_kills(telemetry_data, match_id):
     return success, excluded
 
 
-# C5
 def save_jsonl(path, rows):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -386,10 +372,13 @@ def run_collect_candidates(account_ids, limit):
         return run_batch([])
     players = fetch_players_by_ids(account_ids)
     match_ids = []
+    seen = set()
     for p in players:
         for m in p["relationships"]["matches"]["data"][:limit]:
-            if m["id"] not in match_ids:
-                match_ids.append(m["id"])
+            mid = m["id"]
+            if mid not in seen:
+                seen.add(mid)
+                match_ids.append(mid)
     return run_batch(match_ids)
 
 
@@ -418,7 +407,7 @@ def parse_gun_hits(telemetry_data, match_id, participant_ids):
         rows.append(
             {
                 "match_id": match_id,
-                "event_index": i,  # (C)
+                "event_index": i,
                 "time": t["_D"],
                 "attack_id": t["attackId"],
                 "attacker": attacker,
@@ -437,23 +426,6 @@ def parse_gun_hits(telemetry_data, match_id, participant_ids):
     return rows, excluded
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("사용법: python collect.py <player_name>")
-        sys.exit(1)
-
-    succeeded, failed, skipped = run_collect(sys.argv[1], 3)
-    print({"성공": len(succeeded), "실패": len(failed), "건너뜀": len(skipped)})
-
-    # 저장 결과 확인: summary 숫자와 실제 파일 줄 수가 같은지
-    for s in succeeded:
-        mid = s["match_id"]
-        p_lines = count_lines(f"processed/participants_{mid}.jsonl")
-        k_lines = count_lines(f"processed/kills_{mid}.jsonl")
-        ok = (p_lines == s["participants"]) and (k_lines == s["kills"])
-        print(f"{mid[:8]} 참가자 {p_lines}줄 / 킬 {k_lines}줄 / 일치: {ok}")
-
-
 def check_win_place(rows):
     bad = sum(1 for r in rows if r["win_place"] < 1)
     if bad:
@@ -469,3 +441,20 @@ def remove_processed(match_id):
         f"gun_hits_{match_id}.jsonl",
     ]:
         Path("processed", name).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("사용법: python collect.py <player_name>")
+        sys.exit(1)
+
+    succeeded, failed, skipped = run_collect(sys.argv[1], 3)
+    print({"성공": len(succeeded), "실패": len(failed), "건너뜀": len(skipped)})
+
+    # 저장 결과 확인: summary 숫자와 실제 파일 줄 수가 같은지
+    for s in succeeded:
+        mid = s["match_id"]
+        p_lines = count_lines(f"processed/participants_{mid}.jsonl")
+        k_lines = count_lines(f"processed/kills_{mid}.jsonl")
+        ok = (p_lines == s["participants"]) and (k_lines == s["kills"])
+        print(f"{mid[:8]} 참가자 {p_lines}줄 / 킬 {k_lines}줄 / 일치: {ok}")

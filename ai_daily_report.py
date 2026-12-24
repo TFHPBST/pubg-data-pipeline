@@ -8,6 +8,7 @@ import re
 import sys
 import time
 from datetime import date, datetime, timedelta
+from datetime import time as dt_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,6 +19,7 @@ from load import get_conninfo
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-3.5-flash"  # AI Studio에서 쓸 수 있는 모델 이름으로 GEMINI_MODEL 환경 변수로 바꿀 수 있음
+REPORT_TZ = ZoneInfo("Asia/Seoul")
 
 CURRENT_DAYS = 7  # 비교 대상: 최근 7일
 BASELINE_DAYS = 28  # 기준: 그 앞 28일
@@ -47,17 +49,23 @@ def windows(end):
     return (base_start, cur_start), (cur_start, end)
 
 
+def to_tz_boundary(d):
+    """날짜(자정)를 리포트 기준 타임존의 timezone-aware datetime으로 변환"""
+    return datetime.combine(d, dt_time.min, tzinfo=REPORT_TZ)
+
+
 def fetch_window(cur, start, end):
-    cur.execute("SELECT count(*) FROM matches WHERE created_at >= %s AND created_at < %s", (start, end))
+    ts_start, ts_end = to_tz_boundary(start), to_tz_boundary(end)
+    cur.execute("SELECT count(*) FROM matches WHERE created_at >= %s AND created_at < %s", (ts_start, ts_end))
     matches = cur.fetchone()[0]
-    cur.execute(f"SELECT weapon, count(*) FROM ({HUMAN_KILLS_SQL}) t GROUP BY weapon", (start, end))
+    cur.execute(f"SELECT weapon, count(*) FROM ({HUMAN_KILLS_SQL}) t GROUP BY weapon", (ts_start, ts_end))
     weapons = dict(cur.fetchall())
     cur.execute(
         """SELECT count(*) FILTER (WHERE g.body_part = 'HeadShot'), count(*)
            FROM gun_hits g JOIN matches m ON m.match_id = g.match_id
-           WHERE g.damage > 0 AND g.attacker LIKE 'account.%%'
+           WHERE g.damage > 0 AND g.attacker LIKE 'account.%%' AND g.victim LIKE 'account.%%'
              AND m.created_at >= %s AND m.created_at < %s""",
-        (start, end),
+        (ts_start, ts_end),
     )
     head, hits = cur.fetchone()
     return {"matches": matches, "weapons": weapons, "headshot_hits": head, "hits": hits}
@@ -309,8 +317,9 @@ def render(facts, rules, ai_text, ai_status, rejected=None):
 
 
 def main(argv=None):
-    argv = argv or sys.argv[1:]
-    end = date.fromisoformat(argv[0]) if argv else datetime.now(ZoneInfo("Asia/Seoul")).date()
+    if argv is None:
+        argv = sys.argv[1:]
+    end = date.fromisoformat(argv[0]) if argv else datetime.now(REPORT_TZ).date()
     with psycopg.connect(get_conninfo()) as conn, conn.cursor() as cur:
         facts = build_facts(cur, end)
     rules = rule_summary(facts)

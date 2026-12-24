@@ -171,7 +171,10 @@ def cur():
         if not conn.info.dbname.endswith("_test"):
             raise RuntimeError(f"테스트 DB가 아닙니다: {conn.info.dbname}")
         with conn.cursor() as c:
-            c.execute("DROP TABLE IF EXISTS gun_hits, kills, participants, matches, player_queue, game_patches CASCADE")
+            c.execute(
+                "DROP TABLE IF EXISTS gun_hits, kills, participants, loaded_matches, "
+                "matches, player_queue, game_patches CASCADE"
+            )
             c.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
             apply_sql_files(c)
             insert_sample(c)
@@ -209,6 +212,19 @@ def insert_sample(c):
         """INSERT INTO kills (match_id, event_time, killer, victim, weapon, is_headshot)
            VALUES ('m_new', '2026-12-18 13:00+00', 'account.a', 'ai.x', 'WeapM249_C', false)"""
     )
+    # gun_hits: 사람->사람 명중 2건(헤드샷 1건), 봇 피해자 헤드샷 1건(제외), 피해량 0 헤드샷 1건(제외)
+    c.executemany(
+        """INSERT INTO gun_hits (match_id, event_index, event_time, attack_id, attacker, victim,
+                                 weapon, body_part, damage, victim_dbno, through_wall)
+           VALUES ('m_new', %s, '2026-12-18 12:00+00', %s, 'account.a', %s,
+                   'WeapAUG_C', %s, %s, false, false)""",
+        [
+            (1, 1, "account.b", "HeadShot", 30),
+            (2, 2, "account.b", "TorsoShot", 25),
+            (3, 3, "ai.x", "HeadShot", 30),
+            (4, 4, "account.b", "HeadShot", 0),
+        ],
+    )
 
 
 def test_build_facts_from_db(cur):
@@ -217,6 +233,7 @@ def test_build_facts_from_db(cur):
     assert facts["baseline"]["matches"] == 1
     assert facts["current"]["kills"] == 82
     assert facts["baseline"]["kills"] == 80
+    assert facts["current"]["headshot_rate_by_hits_pct"] == 50.0  # 봇 피해자·피해량 0 제외 후 1/2
     m249 = next(c for c in facts["weapon_changes"] if c["weapon"] == "WeapM249_C")
     assert m249["share_before_pct"] == 50.0
     assert m249["diff_pctp"] < 0
@@ -225,3 +242,66 @@ def test_build_facts_from_db(cur):
     assert facts["patches_in_current"] == []
     # 11/23 수집 확장일이 기준 기간(11/16~12/13) 안에 있으므로 함께 전달됨
     assert [c["date"] for c in facts["collection_changes"]] == ["2026-11-23"]  # 12/14~12/20에는 패치 없음
+
+
+def test_fetch_window_uses_kst_boundaries(cur):
+    # 2026-12-13 15:00+00 == 2026-12-14 00:00+09 (리포트 기준일 12/21의 최근 7일 시작 경계)
+    cur.execute("INSERT INTO matches VALUES ('m_kst_edge', 'squad', 'Baltic_Main', '2026-12-13 15:00+00')")
+    facts = r.build_facts(cur, date(2026, 12, 21))
+    assert facts["baseline"]["matches"] == 1
+    assert facts["current"]["matches"] == 2
+
+
+def test_main_empty_argv_does_not_read_sys_argv(monkeypatch, tmp_path):
+    called = {}
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+    def fake_build_facts(cur, end):
+        called["end"] = end
+        return FACTS | {
+            "baseline": {
+                "from": "2026-11-16",
+                "to": "2026-12-13",
+                "days": 28,
+                "matches": 0,
+                "matches_per_day": 0.0,
+                "kills": 0,
+                "headshot_rate_by_hits_pct": None,
+            },
+            "current": {
+                "from": "2026-12-14",
+                "to": "2026-12-20",
+                "days": 7,
+                "matches": 0,
+                "matches_per_day": 0.0,
+                "kills": 0,
+                "headshot_rate_by_hits_pct": None,
+            },
+            "weapon_changes": [],
+            "collection_changes": [],
+        }
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["ai_daily_report.py", "invalid-date"])
+    monkeypatch.setattr(r, "get_conninfo", lambda: "fake")
+    monkeypatch.setattr(r.psycopg, "connect", lambda _: FakeConn())
+    monkeypatch.setattr(r, "build_facts", fake_build_facts)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    assert r.main([]) == 0
+    assert isinstance(called["end"], date)

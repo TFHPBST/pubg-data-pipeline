@@ -13,9 +13,9 @@ class RateLimiter:
     def wait(self):
         while True:
             now = self.clock()
-            while self.calls and now - self.calls[0] >= self.period:  # (F)
+            while self.calls and now - self.calls[0] >= self.period:
                 self.calls.popleft()
-            if len(self.calls) < self.max_calls:  # (G)
+            if len(self.calls) < self.max_calls:
                 self.calls.append(now)
                 return
-            self.sleep(self.period - (now - self.calls[0]))  # (H) 가장 오래된 기록
+            self.sleep(self.period - (now - self.calls[0]))  # 가장 오래된 기록 만료까지 대기

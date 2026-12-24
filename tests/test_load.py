@@ -5,7 +5,16 @@ import psycopg
 import pytest
 
 from collect import RetryExhausted, save_json, save_jsonl
-from load import SQL_FILES, apply_sql_files, load_kills, load_matches, load_participants
+from load import (
+    SQL_FILES,
+    apply_sql_files,
+    load_gun_hits,
+    load_kills,
+    load_matches,
+    load_participants,
+    match_content_hash,
+    run_load,
+)
 from pipeline import quality_metrics
 from player_queue import mark_done, mark_failed, next_batch, seed_queue
 from queue_collect import collect_from_queue
@@ -25,7 +34,10 @@ def db():
             raise RuntimeError(f"테스트 DB가 아닙니다: {conn.info.dbname}")
 
         with conn.cursor() as cur:
-            cur.execute("DROP TABLE IF EXISTS gun_hits, kills, participants, matches, player_queue CASCADE")
+            cur.execute(
+                "DROP TABLE IF EXISTS gun_hits, kills, participants, loaded_matches, "
+                "matches, player_queue, game_patches CASCADE"
+            )
             cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.commit()
         yield conn
@@ -381,7 +393,10 @@ def test_apply_sql_files_twice_is_safe(cur):
 
 
 def test_apply_sql_files_on_empty_db(cur):
-    cur.execute("DROP TABLE IF EXISTS gun_hits, kills, participants, matches, player_queue, game_patches CASCADE")
+    cur.execute(
+        "DROP TABLE IF EXISTS gun_hits, kills, participants, loaded_matches, "
+        "matches, player_queue, game_patches CASCADE"
+    )
     apply_sql_files(cur)
     assert view_exists(cur, "player_stats") is True
 
@@ -405,3 +420,98 @@ def test_quality_metrics_counts_human_null_survival(cur):
         "VALUES ('m1', 'account.a', 'someone', 0, 0, 0, 0, NULL, 1)"
     )
     assert quality_metrics(cur)["human_null_survival"] == 1
+
+
+def gun_hit(event_index=1, attacker="account.k1", body_part="HeadShot", damage=30.0):
+    return {
+        "match_id": "m1",
+        "event_index": event_index,
+        "time": "2026-10-13T10:05:00.000Z",
+        "attack_id": 100,
+        "attacker": attacker,
+        "victim": "account.v1",
+        "weapon": "WeapHK416_C",
+        "body_part": body_part,
+        "damage": damage,
+        "victim_dbno": False,
+        "through_wall": False,
+    }
+
+
+def test_load_gun_hits_upsert_is_idempotent(db, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    write_sample()
+    save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(damage=30.0)])
+    load_all(db)
+    with db.cursor() as cur:
+        assert load_gun_hits(cur) == 1
+        assert load_gun_hits(cur) == 1
+    db.commit()
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*), max(damage) FROM gun_hits")
+        assert cur.fetchone() == (1, 30.0)
+
+    save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(damage=15.0)])
+    with db.cursor() as cur:
+        load_gun_hits(cur)
+        cur.execute("SELECT count(*), max(damage) FROM gun_hits")
+        assert cur.fetchone() == (1, 15.0)
+    db.commit()
+
+
+def test_load_gun_hits_rejects_invalid_body_part_and_negative_damage(db, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    write_sample()
+    load_all(db)
+
+    save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(body_part="TailShot")])
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with db.cursor() as cur:
+            load_gun_hits(cur)
+    db.rollback()
+
+    save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(damage=-1.0)])
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with db.cursor() as cur:
+            load_gun_hits(cur)
+    db.rollback()
+
+
+def test_load_gun_hits_rejects_unknown_attacker(db, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    write_sample()
+    load_all(db)
+    save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(attacker="account.unknown")])
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        with db.cursor() as cur:
+            load_gun_hits(cur)
+    db.rollback()
+
+
+def test_match_content_hash_changes_on_edit(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    write_sample(k1_time_survived=1200.0)
+    first = match_content_hash("m1")
+    write_sample(k1_time_survived=900.0)
+    second = match_content_hash("m1")
+    assert first != second
+
+
+def test_run_load_skips_unchanged_and_reloads_changed(db, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("load.get_conninfo", lambda: os.environ["TEST_DATABASE_URL"])
+    write_sample(k1_time_survived=1200.0)
+    save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(damage=30.0)])
+
+    first = run_load()
+    assert first == {"matches": 1, "participants": 3, "kills": 1, "gun_hits": 1, "skipped_matches": 0}
+
+    second = run_load()
+    assert second == {"matches": 0, "participants": 0, "kills": 0, "gun_hits": 0, "skipped_matches": 1}
+
+    write_sample(k1_time_survived=900.0)
+    third = run_load()
+    assert third["matches"] == 1 and third["skipped_matches"] == 0
+
+    forced = run_load(full=True)
+    assert forced == {"matches": 1, "participants": 3, "kills": 1, "gun_hits": 1, "skipped_matches": 0}

@@ -1,24 +1,11 @@
--- 무기 메타 지표: 패치마다 무기 사용 변화를 자동으로 다시 계산하기 위한 테이블과 뷰
+-- 무기 메타 지표: 패치마다 무기 사용 변화를 자동으로 다시 계산하기 위한 뷰
+-- game_patches 테이블 정의는 schema.sql, 시드 데이터는 analysis/patch_seeds.sql
 -- 계정 ID는 결과에 나오지 않음 (무기·주·패치 단위 집계만)
 
--- 1. 패치 목록 (PC 적용일 기준). 새 패치가 나오면 한 줄 추가
-CREATE TABLE IF NOT EXISTS game_patches (
-    version      text PRIMARY KEY,
-    pc_live_date date NOT NULL,
-    note         text
-);
-
-INSERT INTO game_patches (version, pc_live_date, note) VALUES
-    ('44.1', '2026-11-04', 'LMG 메타 로테이션 조기 종료: M249·MG3 8월 이전으로 복귀, RPD 조정'),
-    ('44.2', '2026-12-02', '연발 석궁 추가, 기존 석궁 강화')
-ON CONFLICT (version) DO UPDATE
-    SET pc_live_date = EXCLUDED.pc_live_date,
-        note         = EXCLUDED.note;
-
--- 2. 주별 무기 비중: 사람이 사람에게 낸 총기·근접 킬과 명중 기준
+-- 1. 주별 무기 비중: 사람이 사람에게 낸 총기·근접 킬과 명중(피해량 > 0) 기준
 CREATE OR REPLACE VIEW weapon_meta_weekly AS
 WITH human_kills AS (
-    SELECT date_trunc('week', m.created_at)::date AS week_start, k.weapon
+    SELECT date_trunc('week', m.created_at AT TIME ZONE 'UTC')::date AS week_start, k.weapon
     FROM kills k
     JOIN matches m       ON m.match_id = k.match_id
     JOIN participants vp ON vp.match_id = k.match_id AND vp.account_id = k.victim
@@ -27,12 +14,13 @@ WITH human_kills AS (
       AND k.weapon LIKE 'Weap%'
 ),
 human_hits AS (
-    SELECT date_trunc('week', m.created_at)::date AS week_start, g.weapon
+    SELECT date_trunc('week', m.created_at AT TIME ZONE 'UTC')::date AS week_start, g.weapon
     FROM gun_hits g
     JOIN matches m       ON m.match_id = g.match_id
     JOIN participants vp ON vp.match_id = g.match_id AND vp.account_id = g.victim
     WHERE NOT vp.is_bot
       AND g.attacker LIKE 'account.%'
+      AND g.damage > 0
 ),
 kill_counts AS (
     SELECT week_start, weapon, count(*) AS kills FROM human_kills GROUP BY 1, 2
@@ -57,17 +45,22 @@ SELECT week_start,
 FROM merged
 WINDOW w AS (PARTITION BY week_start);
 
--- 3. 패치 전후 비교: 적용일 전 14일 vs 적용일 다음 날부터 14일 (적용일은 점검 시간이 섞여 제외)
+-- 2. 패치 전후 비교: 적용일 전 14일 vs 적용일 다음 날부터 14일 (적용일은 점검 시간이 섞여 제외)
 CREATE OR REPLACE VIEW weapon_patch_compare AS
 WITH windowed AS (
     SELECT p.version,
-           CASE WHEN m.created_at < p.pc_live_date THEN 'before' ELSE 'after' END AS side,
+           CASE
+               WHEN m.created_at < (p.pc_live_date::timestamp AT TIME ZONE 'UTC') THEN 'before'
+               ELSE 'after'
+           END AS side,
            k.match_id,
            k.weapon
     FROM game_patches p
     JOIN matches m
-      ON (m.created_at >= p.pc_live_date - 14 AND m.created_at < p.pc_live_date)
-      OR (m.created_at >= p.pc_live_date + 1  AND m.created_at < p.pc_live_date + 15)
+      ON (m.created_at >= ((p.pc_live_date - 14)::timestamp AT TIME ZONE 'UTC')
+          AND m.created_at <  (p.pc_live_date::timestamp AT TIME ZONE 'UTC'))
+      OR (m.created_at >= ((p.pc_live_date + 1)::timestamp AT TIME ZONE 'UTC')
+          AND m.created_at <  ((p.pc_live_date + 15)::timestamp AT TIME ZONE 'UTC'))
     JOIN kills k         ON k.match_id = m.match_id
     JOIN participants vp ON vp.match_id = k.match_id AND vp.account_id = k.victim
     WHERE NOT vp.is_bot

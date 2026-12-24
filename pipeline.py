@@ -29,6 +29,7 @@ def parse_args(argv=None):
         default=3,
         help="대기열에서 수집한 플레이어 한 명당 가져올 최근 경기 수 (기본 3)",
     )
+    parser.add_argument("--full-load", action="store_true", help="증분 적재를 건너뛰고 processed 전체를 다시 적재")
     args = parser.parse_args(argv)
 
     chosen = [bool(args.player_name), args.reprocess, bool(args.candidates)]
@@ -98,7 +99,7 @@ def quality_metrics(cur):
 def decide_status(failed, checks, quality=None):
     if not all(c["ok"] for c in checks.values()):
         return "verify_failed"
-    if quality and (quality["human_null_survival"] or quality["bot_with_survival"]):  # (C)
+    if quality and (quality["human_null_survival"] or quality["bot_with_survival"]):
         return "quality_failed"
     if failed:
         return "partial"
@@ -139,7 +140,7 @@ def queue_step(budget, record, match_limit=3):
     get_headers()  # 키가 없으면 대기열을 건드리기 전에 여기서 바로 실패
     with psycopg.connect(get_conninfo()) as conn:
         with conn.cursor() as cur:
-            used, match_ids = collect_from_queue(cur, RateLimiter(), budget, match_limit=match_limit)  # (A)
+            used, match_ids = collect_from_queue(cur, RateLimiter(), budget, match_limit=match_limit)
     record["queue"] = {"budget": budget, "calls": used, "matches": len(match_ids), "match_limit": match_limit}
     return run_batch(match_ids)
 
@@ -169,14 +170,14 @@ def main(argv=None):
         succeeded, failed, skipped = collect_step(args, record)
         q_succeeded, q_failed, q_skipped = queue_step(args.queue_budget, record, args.queue_match_limit)
         succeeded += q_succeeded  # 추가
-        failed += q_failed  # (B)
+        failed += q_failed
         skipped += q_skipped  # 추가
         record["collected"] = len(succeeded)
         record["failed"] = failed
         record["skipped"] = skipped
         print({"수집 성공": len(succeeded), "수집 실패": len(failed), "건너뜀": len(skipped)})
 
-        record["loaded"] = run_load()
+        record["loaded"] = run_load(full=args.full_load)
         record["queue_added"] = seed_step()
         checks = verify(get_conninfo())
         record["verify"] = checks

@@ -2,7 +2,7 @@
 cd /d "%~dp0"
 if not exist logs mkdir logs
 
-set PYTHON=C:\Users\ccr18\AppData\Local\Programs\Python\Python314\python.exe
+if "%PYTHON%"=="" set PYTHON=python
 set PYTHONIOENCODING=utf-8
 
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set STAMP=%%i

@@ -35,12 +35,13 @@ KILLS = [
     ("m_day", 1, "account.a", "account.b", "WeapM249_C"),
 ]
 
-# (match_id, event_index, attacker, victim, weapon)
+# (match_id, event_index, attacker, victim, weapon, damage)
 HITS = [
-    ("m_before", 1, "account.a", "account.b", "WeapM249_C"),
-    ("m_before", 2, "account.b", "account.a", "WeapAUG_C"),
-    # AI가 쏜 명중은 빠져야 함
-    ("m_before", 3, "ai.x", "account.a", "WeapAUG_C"),
+    ("m_before", 1, "account.a", "account.b", "WeapM249_C", 10),
+    ("m_before", 2, "account.b", "account.a", "WeapAUG_C", 10),
+    # AI가 쏜 명중과 피해량 0인 명중(기절 상태 사격)은 빠져야 함
+    ("m_before", 3, "ai.x", "account.a", "WeapAUG_C", 10),
+    ("m_before", 4, "account.a", "account.b", "WeapM249_C", 0),
 ]
 
 
@@ -56,7 +57,10 @@ def cur():
             raise RuntimeError(f"테스트 DB가 아닙니다: {conn.info.dbname}")
 
         with conn.cursor() as c:
-            c.execute("DROP TABLE IF EXISTS gun_hits, kills, participants, matches, player_queue, game_patches CASCADE")
+            c.execute(
+                "DROP TABLE IF EXISTS gun_hits, kills, participants, loaded_matches, "
+                "matches, player_queue, game_patches CASCADE"
+            )
             c.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
             insert_sample(c)
             apply_sql_files(c)
@@ -84,13 +88,13 @@ def insert_sample(c):
                        %s, %s, %s, false)""",
             (match_id, match_id, sec, killer, victim, weapon),
         )
-    for match_id, idx, attacker, victim, weapon in HITS:
+    for match_id, idx, attacker, victim, weapon, damage in HITS:
         c.execute(
             """INSERT INTO gun_hits (match_id, event_index, event_time, attack_id, attacker, victim,
                                      weapon, body_part, damage, victim_dbno, through_wall)
                VALUES (%s, %s, (SELECT created_at FROM matches WHERE match_id = %s), %s, %s, %s,
-                       %s, 'TorsoShot', 10, false, false)""",
-            (match_id, idx, match_id, idx, attacker, victim, weapon),
+                       %s, 'TorsoShot', %s, false, false)""",
+            (match_id, idx, match_id, idx, attacker, victim, weapon, damage),
         )
 
 
@@ -120,6 +124,13 @@ def test_weekly_hits_exclude_ai_attacker(cur):
         "SELECT weapon, hits FROM weapon_meta_weekly WHERE week_start = '2026-10-26' AND hits > 0 ORDER BY weapon"
     )
     assert cur.fetchall() == [("WeapAUG_C", 1), ("WeapM249_C", 1)]
+
+
+def test_patch_compare_uses_utc_regardless_of_session_timezone(cur):
+    cur.execute("SET TIME ZONE 'Asia/Seoul'")
+    rows = {r[0]: r[1:] for r in patch_rows(cur, "44.1")}
+    assert rows["WeapAUG_C"][2:4] == (2, 3)
+    assert rows["WeapM249_C"][:4] == (1, 1, 1, 1)
 
 
 def test_weekly_kill_shares_sum_to_100(cur):
