@@ -21,3 +21,6 @@ venv/
 # 실행 기록
 logs/
 reports/
+
+# 로컬 생성 포트폴리오 파일
+portfolio/
