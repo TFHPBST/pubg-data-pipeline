@@ -22,7 +22,21 @@
 
 - **이전**: 매 실행마다 `processed/` 전체(355만+ `gun_hits`)를 Python 리스트 하나에 적재한 뒤 `executemany(INSERT ... ON CONFLICT DO UPDATE)` 실행. 2026-12-23 기준 전체 파이프라인 584.3초.
 - **변경 후**: `loaded_matches` 테이블의 콘텐츠 해시(SHA-256)로 신규/변경 경기만 선별하는 **증분 적재** + 파일 단위 스트리밍으로 임시 스테이징 테이블에 **`COPY` → `INSERT ... ON CONFLICT DO UPDATE`**. 전체 재적재가 필요하면 `--full-load` 옵션 사용.
-- 개선 후 실DB 실행 시간: _(다음 일일 실행 후 기록 예정)_
+- **실측 (2026-12-24, 3,862경기)**:
+  - 21시 일일 전체 실행: `584.3초 → 524.1초` (−60.2초, −10.3%)
+  - `python load.py` 단독(변경 없음, 3,862경기 SHA-256 해시 검사 포함): **`7.31초`** (전체의 1.4%)
+  - 결론: 나머지 **약 517초(98.6%)**는 `load.py` 밖(`collect`/`queue`/`verify`)에 있음 → `pipeline.py`에 `record["timings"]` 단계별 계측 추가 완료 (다음 21시 실행에서 원인 특정 예정)
+
+## `weapon_meta_weekly` 실행 계획 튜닝 (2026-12-24, 3,862경기 / 결과 590행)
+
+조회 쿼리: `SELECT * FROM ... ORDER BY week_start DESC, kills DESC LIMIT 20`
+
+| 단계 | 실행 시간 | `shared read` | `temp read / written` | 핵심 변경 · 진단 |
+|---|---:|---:|---:|---|
+| 기존 뷰 (웜, 3,735경기, 587행) | 1,979.1 ms | 410,096 (~3.28 GB) | 37,169 / 37,209 (~297 MB) | `participants` 2회 풀 스캔 + `JIT` 641.2 ms + 2,426배 행 수 오추정 |
+| 실험 1 (`JIT=off`, 콜드) | 3,339.4 ms | 419,562 (~3.36 GB) | 38,444 / 38,510 (~307 MB) | `JIT` 제거했으나 디스크 I/O·`temp` 스필이 병목으로 남음 |
+| 실험 2 (조인 제거 + `JIT=off`, 콜드) | 2,264.1 ms | 391,505 (~3.13 GB) | 6 / 6 (~48 KB) | `participants` 조인 제거 → `temp` 스필 99.98% 제거, `kills` 2.9배 단축. 단 `gun_hits` 스캔 `1,607 ms` 잔존 |
+| **최종 (`weapon_meta_weekly_mv` + 고유 인덱스)** | **0.221 ms** | **2 (~16 KB)** | **0 / 0** | `Index Scan Backward` + `Incremental Sort`로 57행만 읽고 종료 (**약 8,955배~15,110배 단축**) |
 
 ## `next_batch` 실행 계획 (2026-11-28, 대기열 35,091행)
 

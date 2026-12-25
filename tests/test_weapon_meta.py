@@ -4,7 +4,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from load import apply_sql_files
+from load import apply_sql_files, refresh_materialized_views
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema.sql"
 
@@ -155,3 +155,21 @@ def test_views_do_not_expose_accounts(cur, view):
     )
     columns = {r[0] for r in cur.fetchall()}
     assert not columns & {"account_id", "killer", "victim", "attacker", "player_name"}
+
+
+def test_weekly_materialized_view_matches_view_and_refreshes(cur):
+    cur.execute("SELECT * FROM weapon_meta_weekly ORDER BY week_start, weapon")
+    expected = cur.fetchall()
+    cur.execute("SELECT * FROM weapon_meta_weekly_mv ORDER BY week_start, weapon")
+    assert cur.fetchall() == expected
+
+    # 새 킬 추가 후 REFRESH MATERIALIZED VIEW CONCURRENTLY로 반영되는지 확인
+    cur.execute(
+        """INSERT INTO kills (match_id, event_time, killer, victim, weapon, is_headshot)
+           VALUES ('m_before', '2026-10-28 12:10+00', 'account.a', 'account.b', 'WeapM249_C', false)"""
+    )
+    refresh_materialized_views(cur)
+    cur.execute("SELECT * FROM weapon_meta_weekly ORDER BY week_start, weapon")
+    updated_expected = cur.fetchall()
+    cur.execute("SELECT * FROM weapon_meta_weekly_mv ORDER BY week_start, weapon")
+    assert cur.fetchall() == updated_expected

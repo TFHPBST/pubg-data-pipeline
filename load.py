@@ -262,6 +262,10 @@ def _record_loaded_hashes(cur, items):
     )
 
 
+def refresh_materialized_views(cur):
+    cur.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY weapon_meta_weekly_mv")
+
+
 def run_load(full=False, processed_dir="processed"):
     match_ids = sorted(p.stem.removeprefix("match_") for p in Path(processed_dir).glob("match_*.json"))
     hashes = {mid: match_content_hash(mid, processed_dir) for mid in match_ids}
@@ -277,6 +281,7 @@ def run_load(full=False, processed_dir="processed"):
                 n_kills = load_kills(cur, to_load, processed_dir)
                 n_gun_hits = load_gun_hits(cur, to_load, processed_dir)
                 _record_loaded_hashes(cur, [(mid, hashes[mid]) for mid in to_load])
+                refresh_materialized_views(cur)
             else:
                 n_matches = n_participants = n_kills = n_gun_hits = 0
 
