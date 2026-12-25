@@ -62,6 +62,7 @@ def test_ok_run_returns_0(monkeypatch, tmp_path):
     assert log["status"] == "ok"
     assert log["mode"] == "player"
     assert log["limit"] == 3
+    assert set(log["timings"]) == {"collect_s", "queue_s", "load_s", "seed_s", "verify_s", "quality_s"}
 
 
 def test_failed_match_returns_1_as_partial(monkeypatch, tmp_path):

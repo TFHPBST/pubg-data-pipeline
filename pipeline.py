@@ -162,32 +162,51 @@ def quality_step():
 def main(argv=None):
     args = parse_args(argv)
     started = time.monotonic()
+    timings = {}
     record = {
         "run_at": datetime.now(timezone.utc).isoformat(),
         "status": "running",
+        "timings": timings,
     }
     try:
+        t = time.monotonic()
         succeeded, failed, skipped = collect_step(args, record)
+        timings["collect_s"] = round(time.monotonic() - t, 1)
+
+        t = time.monotonic()
         q_succeeded, q_failed, q_skipped = queue_step(args.queue_budget, record, args.queue_match_limit)
-        succeeded += q_succeeded  # 추가
+        timings["queue_s"] = round(time.monotonic() - t, 1)
+
+        succeeded += q_succeeded
         failed += q_failed
-        skipped += q_skipped  # 추가
+        skipped += q_skipped
         record["collected"] = len(succeeded)
         record["failed"] = failed
         record["skipped"] = skipped
         print({"수집 성공": len(succeeded), "수집 실패": len(failed), "건너뜀": len(skipped)})
 
+        t = time.monotonic()
         record["loaded"] = run_load(full=args.full_load)
+        timings["load_s"] = round(time.monotonic() - t, 1)
+
+        t = time.monotonic()
         record["queue_added"] = seed_step()
+        timings["seed_s"] = round(time.monotonic() - t, 1)
+
+        t = time.monotonic()
         checks = verify(get_conninfo())
+        timings["verify_s"] = round(time.monotonic() - t, 1)
         record["verify"] = checks
         for table, c in checks.items():
             mark = "OK" if c["ok"] else "불일치"
             print(f"{table}: 파일 {c['file']} / DB {c['db']} → {mark}")
 
-        quality = quality_step()  # 추가
-        record["quality"] = quality  # 추가
-        print(f"품질: {quality}")  # 추가
+        t = time.monotonic()
+        quality = quality_step()
+        timings["quality_s"] = round(time.monotonic() - t, 1)
+        record["quality"] = quality
+        print(f"품질: {quality}")
+        print(f"단계별 시간(초): {timings}")
 
         record["status"] = decide_status(failed, checks, quality)
     except Exception as err:
