@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 
 import psycopg
@@ -266,24 +267,45 @@ def refresh_materialized_views(cur):
     cur.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY weapon_meta_weekly_mv")
 
 
-def run_load(full=False, processed_dir="processed"):
+def run_load(full=False, processed_dir="processed", timings=None):
+    t = time.monotonic()
     match_ids = sorted(p.stem.removeprefix("match_") for p in Path(processed_dir).glob("match_*.json"))
     hashes = {mid: match_content_hash(mid, processed_dir) for mid in match_ids}
+    hash_s = round(time.monotonic() - t, 1)
 
+    apply_sql_s = copy_s = refresh_mv_s = 0.0
     with psycopg.connect(get_conninfo()) as conn:
         with conn.cursor() as cur:
+            t = time.monotonic()
             apply_sql_files(cur)
+            apply_sql_s = round(time.monotonic() - t, 1)
+
             existing = {} if full else _fetch_loaded_hashes(cur)
             to_load = [mid for mid in match_ids if existing.get(mid) != hashes[mid]]
             if to_load:
+                t = time.monotonic()
                 n_matches = load_matches(cur, to_load, processed_dir)
                 n_participants = load_participants(cur, to_load, processed_dir)
                 n_kills = load_kills(cur, to_load, processed_dir)
                 n_gun_hits = load_gun_hits(cur, to_load, processed_dir)
                 _record_loaded_hashes(cur, [(mid, hashes[mid]) for mid in to_load])
+                copy_s = round(time.monotonic() - t, 1)
+
+                t = time.monotonic()
                 refresh_materialized_views(cur)
+                refresh_mv_s = round(time.monotonic() - t, 1)
             else:
                 n_matches = n_participants = n_kills = n_gun_hits = 0
+
+    if timings is not None:
+        timings.update(
+            {
+                "hash_s": hash_s,
+                "apply_sql_s": apply_sql_s,
+                "copy_s": copy_s,
+                "refresh_mv_s": refresh_mv_s,
+            }
+        )
 
     return {
         "matches": n_matches,
@@ -295,4 +317,6 @@ def run_load(full=False, processed_dir="processed"):
 
 
 if __name__ == "__main__":
-    print(run_load())
+    detail = {}
+    print(run_load(timings=detail))
+    print(f"적재 세부 시간(초): {detail}")

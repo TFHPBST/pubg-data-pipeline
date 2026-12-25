@@ -3,11 +3,15 @@ import gzip
 import json
 import os
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+
+_thread_local = threading.local()
 
 PLAYER_PREFIXES = ("account.", "ai.")
 SUPPORTED_MODES = {"solo", "solo-fpp", "duo", "duo-fpp", "squad", "squad-fpp"}
@@ -92,14 +96,29 @@ def read_json(path):
         return json.load(f)
 
 
+def _retry_after_seconds(response, fallback):
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return fallback
+    value = headers.get("Retry-After")
+    if value is None:
+        return fallback
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return fallback
+
+
 def fetch_with_retry(url, headers=None, params=None, max_retries=3):
+    session = getattr(_thread_local, "session", None)
+    http_get = session.get if session is not None else requests.get
     for attempt in range(max_retries + 1):
         wait = 2**attempt
         is_last = attempt == max_retries
 
         # 1. 요청 보내기
         try:
-            response = requests.get(url, headers=headers, params=params, timeout=5)
+            response = http_get(url, headers=headers, params=params, timeout=5)
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as err:
             print(f"{attempt + 1}번째 시도 실패, 이유: {type(err).__name__}")
             if not is_last:
@@ -112,10 +131,11 @@ def fetch_with_retry(url, headers=None, params=None, max_retries=3):
         if status_code == 200:
             return response.json()
         elif status_code == 429 or status_code >= 500:
+            delay = _retry_after_seconds(response, wait) if status_code == 429 else wait
             print(f"{attempt + 1}번째 시도 실패, 이유: {status_code}")
             if not is_last:
-                print(f"  {wait}초 대기 후 재시도")
-                time.sleep(wait)
+                print(f"  {delay}초 대기 후 재시도")
+                time.sleep(delay)
             continue
         else:
             raise ApiError(status_code, url)
@@ -309,26 +329,68 @@ def process_match(match_id):
 
 
 def count_lines(path):
-    with open(path, encoding="utf-8") as f:
-        return sum(1 for _ in f)
+    count = 0
+    last_byte = b""
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            count += chunk.count(b"\n")
+            last_byte = chunk[-1:]
+    if last_byte and last_byte != b"\n":
+        count += 1
+    return count
 
 
-def run_batch(match_ids):
+def _run_one_match(match_id):
+    try:
+        summary = process_match(match_id)
+        print(f"성공: {match_id}")
+        return "ok", summary
+    except SkippedMatch as err:
+        remove_processed(match_id)
+        print(f"건너뜀: {match_id} ({err})")
+        return "skip", {"match_id": match_id, "reason": str(err)}
+    except Exception as err:
+        print(f"실패: {match_id} ({type(err).__name__})")
+        return "fail", {"match_id": match_id, "error": f"{type(err).__name__}: {err}"}
+
+
+def run_batch(match_ids, max_workers=4):
+    # 같은 match_id를 두 스레드가 동시에 쓰지 않도록 순서 유지 중복 제거
+    unique_ids = list(dict.fromkeys(match_ids))
     succeeded = []
     failed = []
     skipped = []
-    for match_id in match_ids:
-        try:
-            summary = process_match(match_id)
-            succeeded.append(summary)
-            print(f"성공: {match_id}")
-        except SkippedMatch as err:
-            remove_processed(match_id)
-            skipped.append({"match_id": match_id, "reason": str(err)})
-            print(f"건너뜀: {match_id} ({err})")
-        except Exception as err:
-            failed.append({"match_id": match_id, "error": f"{type(err).__name__}: {err}"})
-            print(f"실패: {match_id} ({type(err).__name__})")
+
+    created_sessions = []
+    sessions_lock = threading.Lock()
+
+    def _run_with_session(match_id):
+        if getattr(_thread_local, "session", None) is None:
+            session = requests.Session()
+            _thread_local.session = session
+            with sessions_lock:
+                created_sessions.append(session)
+        return _run_one_match(match_id)
+
+    try:
+        if len(unique_ids) <= 1 or max_workers <= 1:
+            results = [_run_with_session(mid) for mid in unique_ids]
+        else:
+            workers = min(max_workers, len(unique_ids))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_run_with_session, unique_ids))
+    finally:
+        _thread_local.session = None
+        for session in created_sessions:
+            session.close()
+
+    for kind, item in results:
+        if kind == "ok":
+            succeeded.append(item)
+        elif kind == "skip":
+            skipped.append(item)
+        else:
+            failed.append(item)
 
     log = {"run_at": datetime.now(timezone.utc).isoformat(), "success": succeeded, "skipped": skipped, "failed": failed}
     save_json(path="processed/collect_log.json", data=log)

@@ -6,9 +6,10 @@ from collect import ApiError, RetryExhausted, fetch_with_retry
 
 
 class FakeResponse:
-    def __init__(self, status_code, body=None):
+    def __init__(self, status_code, body=None, headers=None):
         self.status_code = status_code
         self._body = body if body is not None else {}
+        self.headers = headers or {}
 
     def json(self):
         return self._body
@@ -154,3 +155,26 @@ def test_no_candidates_does_not_call_api(monkeypatch, tmp_path):
 
     assert (succeeded, failed, skipped) == ([], [], [])
     assert calls == []
+
+
+def test_rate_limit_respects_retry_after_header(monkeypatch):
+    _, sleeps = use_fake_server(
+        monkeypatch,
+        [FakeResponse(429, headers={"Retry-After": "7"}), FakeResponse(200)],
+    )
+    fetch_with_retry("u")
+    assert sleeps == [7.0]
+
+
+def test_count_lines_handles_edge_cases(tmp_path):
+    empty = tmp_path / "empty.jsonl"
+    empty.write_bytes(b"")
+    assert collect.count_lines(empty) == 0
+
+    with_nl = tmp_path / "with_nl.jsonl"
+    with_nl.write_bytes(b'{"a":1}\n{"b":2}\n')
+    assert collect.count_lines(with_nl) == 2
+
+    no_nl = tmp_path / "no_nl.jsonl"
+    no_nl.write_bytes(b'{"a":1}\n{"b":2}')
+    assert collect.count_lines(no_nl) == 2

@@ -40,3 +40,21 @@ def test_run_collect_returns_in_order(monkeypatch, tmp_path):
 
     assert [f["match_id"] for f in failed] == ["bad-1"]
     assert [s["match_id"] for s in skipped] == ["skip-1"]
+
+
+def test_run_batch_deduplicates_and_preserves_order(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    seen = []
+
+    def tracking_process(match_id):
+        seen.append(match_id)
+        return fake_process_match(match_id)
+
+    monkeypatch.setattr(collect, "process_match", tracking_process)
+
+    succeeded, failed, skipped = run_batch(["ok-1", "ok-2", "ok-1", "skip-1", "bad-1", "ok-2"], max_workers=4)
+
+    assert len(seen) == 4
+    assert [s["match_id"] for s in succeeded] == ["ok-1", "ok-2"]
+    assert [s["match_id"] for s in skipped] == ["skip-1"]
+    assert [f["match_id"] for f in failed] == ["bad-1"]

@@ -34,9 +34,11 @@ def use_fake_steps(monkeypatch, tmp_path, failed=(), checks=OK_CHECKS, load_erro
     monkeypatch.setattr(pipeline, "run_collect", lambda name, limit: result)
     monkeypatch.setattr(pipeline, "run_reprocess", lambda: result)
 
-    def fake_load(full=False):
+    def fake_load(full=False, timings=None):
         if load_error is not None:
             raise load_error
+        if timings is not None:
+            timings.update({"hash_s": 0.1, "apply_sql_s": 0.1, "copy_s": 0.1, "refresh_mv_s": 0.1})
         return {"matches": 1, "participants": 1, "kills": 1, "gun_hits": 0, "skipped_matches": 0}
 
     monkeypatch.setattr(pipeline, "run_load", fake_load)

@@ -185,9 +185,11 @@ def main(argv=None):
         record["skipped"] = skipped
         print({"수집 성공": len(succeeded), "수집 실패": len(failed), "건너뜀": len(skipped)})
 
+        load_timings = {}
         t = time.monotonic()
-        record["loaded"] = run_load(full=args.full_load)
+        record["loaded"] = run_load(full=args.full_load, timings=load_timings)
         timings["load_s"] = round(time.monotonic() - t, 1)
+        record["load_timings"] = load_timings
 
         t = time.monotonic()
         record["queue_added"] = seed_step()
