@@ -503,11 +503,28 @@ def test_run_load_skips_unchanged_and_reloads_changed(db, monkeypatch, tmp_path)
     write_sample(k1_time_survived=1200.0)
     save_jsonl("processed/gun_hits_m1.jsonl", [gun_hit(damage=30.0)])
 
-    first = run_load()
+    t1 = {}
+    first = run_load(timings=t1)
     assert first == {"matches": 1, "participants": 3, "kills": 1, "gun_hits": 1, "skipped_matches": 0}
+    assert t1["hashed_matches"] == 1
 
-    second = run_load()
+    # 2회차: file_sig fast-path로 SHA-256 해시 계산까지 건너뜀
+    t2 = {}
+    second = run_load(timings=t2)
     assert second == {"matches": 0, "participants": 0, "kills": 0, "gun_hits": 0, "skipped_matches": 1}
+    assert t2["hashed_matches"] == 0
+
+    # 기존 DB 마이그레이션 직후(file_sig IS NULL) 시뮬레이션: 해시가 같으면 데이터 재적재 없이 file_sig만 채움
+    with db.cursor() as cur:
+        cur.execute("UPDATE loaded_matches SET file_sig = NULL")
+    db.commit()
+    t_bf = {}
+    backfilled = run_load(timings=t_bf)
+    assert backfilled == {"matches": 0, "participants": 0, "kills": 0, "gun_hits": 0, "skipped_matches": 1}
+    assert t_bf["hashed_matches"] == 1
+    t_after_bf = {}
+    assert run_load(timings=t_after_bf)["skipped_matches"] == 1
+    assert t_after_bf["hashed_matches"] == 0
 
     write_sample(k1_time_survived=900.0)
     third = run_load()

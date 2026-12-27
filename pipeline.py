@@ -9,6 +9,7 @@ import psycopg
 
 from collect import count_lines, get_headers, run_batch, run_collect, run_collect_candidates, run_reprocess
 from load import get_conninfo, run_load
+from notify import format_pipeline_alert, send_alert
 from player_queue import seed_queue
 from queue_collect import collect_from_queue
 from rate_limit import RateLimiter
@@ -219,6 +220,8 @@ def main(argv=None):
     finally:
         record["duration_s"] = round(time.monotonic() - started, 1)
         append_run_log(record)
+        if record["status"] != "ok":
+            send_alert(format_pipeline_alert(record))
 
     if record["status"] != "ok":
         print(f"[경고] 실행 상태: {record['status']}")

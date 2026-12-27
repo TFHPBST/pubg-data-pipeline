@@ -83,9 +83,13 @@ CREATE TABLE IF NOT EXISTS game_patches (
     note         TEXT
 );
 
--- 증분 적재 메타데이터: 경기별 processed 파일 콘텐츠 해시
+-- 증분 적재 메타데이터: 경기별 processed 파일 콘텐츠 해시와 파일 서명(size:mtime_ns)
 CREATE TABLE IF NOT EXISTS loaded_matches (
     match_id     TEXT PRIMARY KEY REFERENCES matches (match_id),
     content_hash TEXT NOT NULL,
+    file_sig     TEXT,
     loaded_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 기존 DB 마이그레이션 호환
+ALTER TABLE loaded_matches ADD COLUMN IF NOT EXISTS file_sig TEXT;

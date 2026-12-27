@@ -49,6 +49,9 @@ def use_fake_steps(monkeypatch, tmp_path, failed=(), checks=OK_CHECKS, load_erro
     )
     monkeypatch.setattr(pipeline, "get_conninfo", lambda: "fake")
     monkeypatch.setattr(pipeline, "verify", lambda conninfo: checks)
+    sent_alerts = []
+    monkeypatch.setattr(pipeline, "send_alert", sent_alerts.append)
+    return sent_alerts
 
 
 def last_log():
@@ -57,7 +60,7 @@ def last_log():
 
 
 def test_ok_run_returns_0(monkeypatch, tmp_path):
-    use_fake_steps(monkeypatch, tmp_path)
+    alerts = use_fake_steps(monkeypatch, tmp_path)
     assert pipeline.main(["somebody"]) == 0
     log = last_log()
     assert log["duration_s"] >= 0
@@ -65,13 +68,15 @@ def test_ok_run_returns_0(monkeypatch, tmp_path):
     assert log["mode"] == "player"
     assert log["limit"] == 3
     assert set(log["timings"]) == {"collect_s", "queue_s", "load_s", "seed_s", "verify_s", "quality_s"}
+    assert alerts == []
 
 
 def test_failed_match_returns_1_as_partial(monkeypatch, tmp_path):
     # 27일차: 실패가 있으면 검증이 통과해도 partial, 종료 코드 1
-    use_fake_steps(monkeypatch, tmp_path, failed=ONE_FAILURE)
+    alerts = use_fake_steps(monkeypatch, tmp_path, failed=ONE_FAILURE)
     assert pipeline.main(["somebody"]) == 1
     assert last_log()["status"] == "partial"
+    assert len(alerts) == 1 and "partial" in alerts[0]
 
 
 def test_verify_mismatch_returns_1(monkeypatch, tmp_path):

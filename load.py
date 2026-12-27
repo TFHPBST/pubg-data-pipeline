@@ -58,18 +58,33 @@ def _copy_upsert(cur, temp_table, temp_ddl, cols, rows_iter, insert_sql):
     return count
 
 
+def _match_files(match_id, processed_dir="processed"):
+    base = Path(processed_dir)
+    return [
+        base / f"match_{match_id}.json",
+        base / f"participants_{match_id}.jsonl",
+        base / f"kills_{match_id}.jsonl",
+        base / f"gun_hits_{match_id}.jsonl",
+    ]
+
+
+def match_file_sig(match_id, processed_dir="processed"):
+    """파일 내용을 읽지 않고 존재 여부·크기·수정 시각만으로 빠른 서명을 만든다."""
+    parts = []
+    for path in _match_files(match_id, processed_dir):
+        if path.exists():
+            st = path.stat()
+            parts.append(f"{path.name}:{st.st_size}:{st.st_mtime_ns}")
+        else:
+            parts.append(f"{path.name}:MISSING")
+    return "|".join(parts)
+
+
 def match_content_hash(match_id, processed_dir="processed"):
     """경기별 processed 파일 4종의 내용과 존재 여부로 SHA-256 해시를 계산한다."""
     digest = hashlib.sha256()
-    base = Path(processed_dir)
-    for name in (
-        f"match_{match_id}.json",
-        f"participants_{match_id}.jsonl",
-        f"kills_{match_id}.jsonl",
-        f"gun_hits_{match_id}.jsonl",
-    ):
-        path = base / name
-        digest.update(name.encode("utf-8"))
+    for path in _match_files(match_id, processed_dir):
+        digest.update(path.name.encode("utf-8"))
         if path.exists():
             with open(path, "rb") as f:
                 for chunk in iter(lambda: f.read(65536), b""):
@@ -245,21 +260,29 @@ def load_gun_hits(cur, match_ids=None, processed_dir="processed"):
     )
 
 
-def _fetch_loaded_hashes(cur):
-    cur.execute("SELECT match_id, content_hash FROM loaded_matches")
-    return dict(cur.fetchall())
+def _fetch_loaded_state(cur):
+    cur.execute("SELECT match_id, content_hash, file_sig FROM loaded_matches")
+    return {mid: (h, sig) for mid, h, sig in cur.fetchall()}
 
 
-def _record_loaded_hashes(cur, items):
+def _record_loaded_state(cur, items):
     cur.executemany(
         """
-        INSERT INTO loaded_matches (match_id, content_hash, loaded_at)
-        VALUES (%s, %s, now())
+        INSERT INTO loaded_matches (match_id, content_hash, file_sig, loaded_at)
+        VALUES (%s, %s, %s, now())
         ON CONFLICT (match_id) DO UPDATE SET
             content_hash = EXCLUDED.content_hash,
+            file_sig = EXCLUDED.file_sig,
             loaded_at = now()
         """,
         items,
+    )
+
+
+def _update_file_sigs(cur, items):
+    cur.executemany(
+        "UPDATE loaded_matches SET file_sig = %s WHERE match_id = %s",
+        [(sig, mid) for mid, sig in items],
     )
 
 
@@ -270,25 +293,49 @@ def refresh_materialized_views(cur):
 def run_load(full=False, processed_dir="processed", timings=None):
     t = time.monotonic()
     match_ids = sorted(p.stem.removeprefix("match_") for p in Path(processed_dir).glob("match_*.json"))
-    hashes = {mid: match_content_hash(mid, processed_dir) for mid in match_ids}
-    hash_s = round(time.monotonic() - t, 1)
+    sigs = {mid: match_file_sig(mid, processed_dir) for mid in match_ids}
+    sig_s = round(time.monotonic() - t, 2)
 
-    apply_sql_s = copy_s = refresh_mv_s = 0.0
+    apply_sql_s = hash_s = copy_s = refresh_mv_s = 0.0
+    hashed_count = 0
     with psycopg.connect(get_conninfo()) as conn:
         with conn.cursor() as cur:
             t = time.monotonic()
             apply_sql_files(cur)
             apply_sql_s = round(time.monotonic() - t, 1)
 
-            existing = {} if full else _fetch_loaded_hashes(cur)
-            to_load = [mid for mid in match_ids if existing.get(mid) != hashes[mid]]
+            existing = {} if full else _fetch_loaded_state(cur)
+
+            # fast-path: 크기·수정 시각(file_sig)이 같으면 SHA-256 재계산과 적재를 모두 건너뜀
+            # (동일 틱·동일 크기 변경까지 재검증하려면 --full-load 사용)
+            t = time.monotonic()
+            to_load = []
+            sig_backfill = []
+            loaded_items = []
+            for mid in match_ids:
+                prev = existing.get(mid)
+                cur_sig = sigs[mid]
+                if not full and prev is not None and prev[1] is not None and prev[1] == cur_sig:
+                    continue
+                hashed_count += 1
+                cur_hash = match_content_hash(mid, processed_dir)
+                if not full and prev is not None and prev[0] == cur_hash:
+                    sig_backfill.append((mid, cur_sig))
+                else:
+                    to_load.append(mid)
+                    loaded_items.append((mid, cur_hash, cur_sig))
+            hash_s = round(time.monotonic() - t, 1)
+
+            if sig_backfill:
+                _update_file_sigs(cur, sig_backfill)
+
             if to_load:
                 t = time.monotonic()
                 n_matches = load_matches(cur, to_load, processed_dir)
                 n_participants = load_participants(cur, to_load, processed_dir)
                 n_kills = load_kills(cur, to_load, processed_dir)
                 n_gun_hits = load_gun_hits(cur, to_load, processed_dir)
-                _record_loaded_hashes(cur, [(mid, hashes[mid]) for mid in to_load])
+                _record_loaded_state(cur, loaded_items)
                 copy_s = round(time.monotonic() - t, 1)
 
                 t = time.monotonic()
@@ -300,7 +347,9 @@ def run_load(full=False, processed_dir="processed", timings=None):
     if timings is not None:
         timings.update(
             {
+                "sig_s": sig_s,
                 "hash_s": hash_s,
+                "hashed_matches": hashed_count,
                 "apply_sql_s": apply_sql_s,
                 "copy_s": copy_s,
                 "refresh_mv_s": refresh_mv_s,
