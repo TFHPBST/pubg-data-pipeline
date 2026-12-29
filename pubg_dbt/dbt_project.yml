@@ -1,0 +1,40 @@
+name: 'pubg_dbt'
+version: '1.0.0'
+config-version: 2
+
+profile: 'pubg_dbt'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  pubg_dbt:
+    staging:
+      +materialized: view
+      +schema: dbt_staging
+    intermediate:
+      +materialized: view
+      +schema: dbt_intermediate
+    marts:
+      core:
+        +materialized: table
+        +schema: dbt_core
+      analytics:
+        +materialized: table
+        +schema: dbt_marts
+
+seeds:
+  pubg_dbt:
+    +schema: dbt_seeds
+
+snapshots:
+  pubg_dbt:
+    +target_schema: dbt_snapshots

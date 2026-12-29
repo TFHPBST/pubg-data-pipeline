@@ -1,0 +1,16 @@
+# 이 파일을 ~/.dbt/profiles.yml 또는 pubg_dbt/profiles.yml 로 복사해 사용하세요.
+# 실제 비밀번호는 코드/파일에 적지 않고 환경 변수로만 주입합니다.
+# (실행 전 .env 값을 터미널 환경 변수로 로드)
+pubg_dbt:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5433') | int }}"
+      user: "{{ env_var('POSTGRES_USER', 'pubg') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      dbname: "{{ env_var('POSTGRES_DB', 'pubg') }}"
+      schema: dbt_marts
+      threads: 4
+      keepalives_idle: 0

@@ -1,0 +1,17 @@
+version: 2
+
+sources:
+  - name: pubg_raw
+    description: "PUBG 공개 API 파이프라인이 PostgreSQL public 스키마에 적재한 원천 테이블"
+    schema: public
+    tables:
+      - name: matches
+        description: "공식 배틀로얄 경기 메타데이터 (1행 = 경기 1건)"
+      - name: participants
+        description: "경기별 참가자 요약 통계 (1행 = 경기 x 참가자)"
+      - name: kills
+        description: "텔레메트리 기반 사망 이벤트 (1행 = 사망 1건)"
+      - name: gun_hits
+        description: "텔레메트리 기반 총기 명중 이벤트 (1행 = 명중 1발)"
+      - name: loaded_matches
+        description: "증분 적재 메타데이터 (콘텐츠 해시 및 파일 서명)"
