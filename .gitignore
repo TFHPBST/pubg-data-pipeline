@@ -24,3 +24,9 @@ reports/
 
 # 로컬 생성 포트폴리오 파일
 portfolio/
+
+# dbt 로컬 산출물 및 접속 설정
+pubg_dbt/target/
+pubg_dbt/dbt_packages/
+pubg_dbt/logs/
+pubg_dbt/profiles.yml

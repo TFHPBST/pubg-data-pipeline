@@ -1,0 +1,108 @@
+version: 2
+
+models:
+  - name: dim_match
+    description: "공식 배틀로얄 경기 차원 테이블 (11/23 수집 확장 전후 collection_era 포함)"
+    columns:
+      - name: match_id
+        data_tests:
+          - unique
+          - not_null
+      - name: collection_era
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['pre_queue', 'post_queue']
+
+  - name: dim_player
+    description: "플레이어 계정 차원 테이블 (가명 player_key 매핑)"
+    columns:
+      - name: account_id
+        data_tests:
+          - unique
+          - not_null
+      - name: player_key
+        data_tests:
+          - unique
+          - not_null
+
+  - name: dim_weapon
+    description: "무기 코드 차원 테이블 (seed 매핑 + 신규 무기 자동 수용)"
+    columns:
+      - name: weapon_id
+        data_tests:
+          - unique
+          - not_null
+      - name: weapon_group
+        data_tests:
+          - not_null
+
+  - name: dim_patch
+    description: "게임 패치 차원 테이블 (패치 전후 14일 UTC 경계)"
+    columns:
+      - name: version
+        data_tests:
+          - unique
+          - not_null
+
+  - name: dim_date
+    description: "날짜 차원 테이블 (시계열 누락일 방지)"
+    columns:
+      - name: date_day
+        data_tests:
+          - unique
+          - not_null
+
+  - name: fct_player_match
+    description: "경기 x 참가자 팩트 테이블 (증분 delete+insert)"
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_match')
+                field: match_id
+      - name: account_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_player')
+                field: account_id
+
+  - name: fct_kills
+    description: "사망 이벤트 팩트 테이블 (증분 delete+insert)"
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_match')
+                field: match_id
+      - name: weapon_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_weapon')
+                field: weapon_id
+
+  - name: fct_gun_hits
+    description: "총기 명중 이벤트 팩트 테이블 (damage=0 원본 보존 + is_valid_hit 플래그, 증분 delete+insert)"
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_match')
+                field: match_id
+      - name: weapon_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_weapon')
+                field: weapon_id

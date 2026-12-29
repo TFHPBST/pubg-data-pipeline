@@ -1,0 +1,60 @@
+version: 2
+
+models:
+  - name: mart_weapon_meta_weekly
+    description: "주별 무기 비중 및 명중 100발당 킬 전환율 마트 (Tableau 직결)"
+    columns:
+      - name: week_start_utc
+        data_tests:
+          - not_null
+      - name: weapon_id
+        data_tests:
+          - not_null
+
+  - name: mart_weapon_meta_weekly_map
+    description: "주별·맵별·수집 시기별 무기 비중 마트 (Tableau 맵 필터 직결)"
+    columns:
+      - name: week_start_utc
+        data_tests:
+          - not_null
+      - name: map_name
+        data_tests:
+          - not_null
+      - name: weapon_id
+        data_tests:
+          - not_null
+
+  - name: mart_weapon_patch_compare
+    description: "패치 적용일 전후 14일 무기 비중 및 명중당 킬 전환율 비교 마트"
+    columns:
+      - name: version
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_patch')
+                field: version
+      - name: weapon_id
+        data_tests:
+          - not_null
+
+  - name: mart_player_summary
+    description: "사람 플레이어별 누적 성과 및 Empirical Bayes 보정 KPM 마트 (가명만 노출)"
+    columns:
+      - name: player_key
+        data_tests:
+          - unique
+          - not_null
+
+  - name: mart_outlier_candidates
+    description: "5경기+ · 사람 명중 100발+ 대상 무기 기대값 기반 z 점수 검토 후보 마트 (가명만 노출)"
+    columns:
+      - name: player_key
+        data_tests:
+          - unique
+          - not_null
+      - name: candidate_tier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['review', 'watch', 'normal']

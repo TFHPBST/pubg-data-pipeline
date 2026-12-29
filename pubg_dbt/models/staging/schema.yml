@@ -1,0 +1,57 @@
+version: 2
+
+models:
+  - name: stg_matches
+    description: "공식 배틀로얄 경기 메타데이터 스테이징 뷰 (UTC 날짜·주차 파생, loaded_at 연결)"
+    columns:
+      - name: match_id
+        data_tests:
+          - unique
+          - not_null
+      - name: game_mode
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['solo', 'solo-fpp', 'duo', 'duo-fpp', 'squad', 'squad-fpp']
+
+  - name: stg_participants
+    description: "참가자 요약 스테이징 뷰 (가명 player_key 생성)"
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_matches')
+                field: match_id
+      - name: account_id
+        data_tests:
+          - not_null
+      - name: is_bot
+        data_tests:
+          - not_null
+
+  - name: stg_kills
+    description: "사망 이벤트 스테이징 뷰 (사람→사람 및 무기 킬 플래그 포함)"
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+      - name: kill_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['direct', 'knocked', 'finished']
+
+  - name: stg_gun_hits
+    description: "총기 명중 이벤트 스테이징 뷰 (원본 보존 + is_valid_hit = damage > 0 플래그)"
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+      - name: body_part
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['HeadShot', 'TorsoShot', 'ArmShot', 'PelvisShot', 'LegShot', 'NonSpecific']
